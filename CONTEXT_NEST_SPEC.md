@@ -1560,4 +1560,4 @@ The following components remain proprietary:
 
 ---
 
-*ContextNest is a product of PromptOwl, Inc. This specification covers components intended for open release under CC-BY-4.0. Proprietary components are identified in §15.*
+*ContextNest is a product of PromptOwl, Inc. This specification covers components intended for open release under apache-2. Proprietary components are identified in §15.*
