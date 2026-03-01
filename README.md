@@ -1,4 +1,4 @@
-# Context Nest Spec
+# Context Nest Protocol
 
 **The open standard for delivering structured knowledge to AI agents.**
 
@@ -18,14 +18,13 @@ Context Nest fixes this. It's a portable, file-based protocol for organizing kno
 - A well-defined format to read and write against — no proprietary APIs
 - URI-addressable documents: `contextnest://engineering/api-design`
 - Selector grammar for programmatic queries: `#onboarding + type:document - #deprecated`
-- Context packs for reusable query bundles
 - Checksum integrity verification (SHA-256)
-- Works with MCP (Model Context Protocol), CLI tools, or direct file reads
+- Works with MCP, CLI tools, or direct file reads — it's just markdown
 
 **For organizations that care about AI governance:**
 - Every document has an author, version history, and publication status
 - AI only sees published content — drafts are invisible by default
-- Full audit trail: what was served, when, to which agent
+- Full traceability: what context was served, when, to which agent
 - Checkpoints for point-in-time vault snapshots
 - No vendor lock-in — it's markdown files in a folder
 
@@ -39,7 +38,7 @@ my-context-nest/
 │   ├── api-design.md
 │   ├── brand-guidelines.md
 │   └── onboarding-overview.md
-├── packs/                  # Saved queries (reusable bundles)
+├── packs/                  # Saved selector queries
 │   └── onboarding-basics.yml
 └── INDEX.md                # Human-readable document index
 ```
@@ -65,118 +64,32 @@ See [Architecture Overview](contextnest://engineering/architecture-overview) for
 Maintained by @jane.smith with oversight from @team:engineering.
 ```
 
-## Selector Grammar
+## What the Spec Defines
 
-Query your vault with composable selectors:
+| Chapter | What It Covers |
+|---------|----------------|
+| **Document Format** | Frontmatter schema, node types, inline syntax (links, tags, mentions, tasks), file naming |
+| **Selector Grammar** | Composable query language — `#tag`, `type:X`, `status:X`, AND/OR/NOT, grouping |
+| **Context Packs** | Saved selector queries as YAML — reusable, version-controlled bundles |
+| **Addressable Context** | `contextnest://` URI scheme for documents, sections, tags, folders, search |
+| **Context Index** | `context.yaml` — auto-generated graph with relationships, hub scores, statistics |
+| **Version History** | `.versions/` directory with numbered snapshots and `history.yaml` metadata |
+| **Checkpoints** | Point-in-time vault snapshots with Merkle-root integrity verification |
+| **Context Injection** | How context flows into AI agents — tracing headers, provenance metadata |
+| **Validation** | JSON Schema definitions for frontmatter, packs, and configuration |
+| **Extension Points** | Custom node types, metadata fields, URI patterns, selector atoms |
 
-```bash
-# By tag
-#onboarding
-
-# By document URI
-contextnest://engineering/api-design
-
-# By type or status
-type:document
-status:published
-
-# Compose with AND (+), OR (|), NOT (-)
-#onboarding + type:document - #deprecated
-
-# Group with parentheses
-(#brand | #glossary) + status:published
-
-# Use saved packs
-pack:onboarding.basics
-```
-
-## Context Packs
-
-Save and share reusable query bundles:
-
-```yaml
-# packs/onboarding-basics.yml
-id: pack:onboarding.basics
-label: "Onboarding Basics"
-query: "#onboarding + type:document - #deprecated"
-includes:
-  - "contextnest://nodes/company-glossary"
-excludes:
-  - "contextnest://nodes/internal-roadmap"
-```
-
-## Addressable Context
-
-Every document is URI-addressable:
-
-```
-contextnest://nodes/api-design              # Document by path
-contextnest://nodes/api-design#auth         # Section within a document
-contextnest://nodes/api-design@7            # Pinned at checkpoint 7
-contextnest://tag/onboarding                # All docs with a tag
-contextnest://search/rate+limiting          # Full-text search
-```
-
-## Key Features
-
-| Feature | Description |
-|---------|-------------|
-| **Plain markdown** | Standard `.md` files with YAML frontmatter — works with VS Code, Obsidian, any editor |
-| **Selector grammar** | Composable query language with AND, OR, NOT, grouping |
-| **Context packs** | Saved queries as YAML — version-controlled, shareable |
-| **Addressable URIs** | `contextnest://` scheme for documents, tags, sections, search |
-| **Version history** | `.versions/` directory with numbered snapshots and `history.yaml` |
-| **Integrity verification** | SHA-256 checksums on documents, Merkle-root checkpoints on vaults |
-| **Namespace federation** | Multiple nests can cross-reference via namespace prefixes |
-| **Obsidian compatible** | Works as a flat Obsidian vault or a structured `nodes/` layout |
-| **MCP ready** | First-class support for Model Context Protocol tool servers |
-| **Node types** | `document`, `snippet`, `glossary`, `persona`, `prompt`, `tool`, `reference` |
-
-## Ecosystem
-
-| Component | License | Description |
-|-----------|---------|-------------|
-| **[Specification](CONTEXT_NEST_SPEC.md)** | Apache-2.0 | This protocol spec |
-| **Context Engine** | AGPL-3.0 | Reference implementation — selector parser, resolver, storage providers |
-| **MCP Server** | AGPL-3.0 | Model Context Protocol server for Claude, Cursor, and other MCP clients |
-| **CLI** | Apache-2.0 | `ctx` command-line tool for querying, validating, and managing vaults |
-| **Editor Extensions** | Apache-2.0 | TipTap extensions for wiki links, tags, mentions, task checkboxes |
-
-## Getting Started
-
-### Create a vault
-
-```bash
-npx @contextnest/cli init my-knowledge-base
-```
-
-### Query it
-
-```bash
-ctx overview --vault ./my-knowledge-base
-ctx list --type document
-ctx search "api design"
-ctx resolve "#onboarding + type:document"
-```
-
-### Connect to Claude or Cursor via MCP
-
-```bash
-npx @contextnest/mcp-server --vault ./my-knowledge-base
-```
+Read the [full specification](CONTEXT_NEST_SPEC.md).
 
 ## Who's Behind This
 
-Context Nest is developed by [PromptOwl](https://promptowl.ai) — the AI context governance platform. We believe context quality, not model capability, is the binding constraint on enterprise AI.
+Context Nest is created by [PromptOwl](https://promptowl.ai) — the AI context governance platform. We believe context quality, not model capability, is the binding constraint on enterprise AI.
 
-The specification is open and free to implement. We want every AI tool, every editor, and every platform to speak the same context language.
+This specification is open and free to implement. We want every AI tool, every editor, and every platform to speak the same context language.
 
-**Build with us:**
-- Read the [full specification](CONTEXT_NEST_SPEC.md)
-- Star this repo to follow updates
-- [hoot@promptowl.ai](mailto:hoot@promptowl.ai) — questions, partnerships, enterprise
+- [hoot@promptowl.ai](mailto:hoot@promptowl.ai) — questions, feedback, partnerships
 - [promptowl.ai](https://promptowl.ai) — the platform
 
 ## License
 
-This specification and all files in this repository are licensed under [Apache-2.0](LICENSE).
+This specification is licensed under [Apache-2.0](LICENSE).
