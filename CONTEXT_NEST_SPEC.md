@@ -1,7 +1,7 @@
 # Context Nest Specification
 
 **Version**: 1.0
-**Author**: ContextNest — PromptOwl, Inc.
+**Author**: ContextNest — PromptOwl, LLC
 **Compatible with**: Obsidian, PromptOwl, any markdown editor
 **File Extension**: `.md` (standard markdown)
 
@@ -185,7 +185,7 @@ Maintained by @jane.smith with oversight from @team:engineering.
 | `description` | string | — | Brief document summary (1-500 characters) |
 | `type` | NodeType | `"document"` | Content classification (see §1.6) |
 | `tags` | string[] | `[]` | Tags with `#` prefix: `["#api", "#guide"]` |
-| `status` | Status | `"draft"` | `draft` or `published` |
+| `status` | Status | `"draft"` | One of `draft`, `pending_review`, `approved`, `published`, `rejected` (see §1.5.1) |
 | `version` | integer | `1` | Version number (>= 1) |
 | `author` | string | — | Author identifier (e.g., email address) |
 | `created_at` | ISO 8601 | file creation time | Creation timestamp |
@@ -194,6 +194,35 @@ Maintained by @jane.smith with oversight from @team:engineering.
 | `checksum` | string | — | SHA-256 of the document body (all content after the closing `---` of the frontmatter, including the leading newline). Format: `sha256:<64 lowercase hex>` |
 | `metadata` | object | `{}` | Extensible metadata (word_count, etc.) |
 | `source` | object | — | Source metadata block. Present only on `type: source` nodes (see §1.9) |
+| `skill` | object | — | Skill metadata block. Present only on `type: skill` nodes (see §1.10) |
+
+### 1.5.1 Status Lifecycle
+
+`status` is a five-value enum. Implementations MUST normalize the raw on-disk value to one of the canonical values before downstream processing (validation, retrieval, indexing).
+
+| Canonical | Meaning | Surfaces to retrieval? |
+|-----------|---------|-----------------------|
+| `draft` | Editable scratch state. Default for new documents. | Only when the caller passes an explicit `includeDrafts` opt-in. |
+| `pending_review` | Author submitted for review; reviewer has not yet signed off. | No — hidden from LLM, visible to stewards. |
+| `approved` | Reviewer signed off; awaiting publish ceremony. | No — hidden until promoted to `published`. |
+| `published` | Live, retrievable. | Yes — the only canonical status surfaced by default. |
+| `rejected` | Terminal hide. The steward retired the document. | No — implementations MUST refuse `publishDocument` on a rejected document to prevent silent resurrection. |
+
+**Aliases.** Implementations SHOULD accept synonyms from other systems and normalize them to canonical values at parse time. Lookup is case-insensitive. Unknown values fall back to `draft`. The reference implementation ships with:
+
+| Canonical | Aliases |
+|-----------|---------|
+| `rejected` | `cancelled`, `canceled`, `archived`, `abandoned`, `deprecated`, `removed` |
+| `draft` | `superseded`, `todo`, `pending`, `wip`, `new` |
+| `pending_review` | `review`, `in_review`, `in-review`, `under_review`, `under-review`, `submitted`, `needs_review`, `needs-review`, `awaiting_review`, `awaiting-review` |
+| `approved` | `ready`, `reviewed`, `accepted`, `signed_off`, `signed-off` |
+| `published` | `active`, `live`, `released`, `final`, `shipped` |
+
+The on-disk format always stores canonical values. Aliased values found on disk are auto-canonicalized the next time the document round-trips through a write or through the implementation's index-regeneration command (e.g. `ctx index`).
+
+**Transitions.** No state machine is enforced. Any status may transition to any other (subject to the `rejected → *` revival path requiring an explicit status change before content edits land). Metadata-only transitions (e.g. `published → rejected`) MUST NOT cut a new version; only content-publishing operations bump `version` and emit a checkpoint.
+
+**Legacy `superseded`.** Earlier drafts of this spec defined `superseded` as a fifth canonical value. It is no longer canonical. Implementations MUST treat a raw `status: superseded` value as an alias for `draft` per the table above.
 
 ### 1.6 Node Types
 
@@ -209,8 +238,9 @@ Every document has a `type` that classifies its content:
 | `source` | Instructions for fetching live context from external services | Sprint tickets from Jira, PR activity from GitHub |
 | `tool` | Tool documentation and usage guides | API integration guide, deployment workflow |
 | `reference` | External references, links, citations | Research papers, industry standards |
+| `skill` | Reusable agent procedures with triggers, inputs, and guard rails | PR review workflow, bug triage, RFC drafting |
 
-The `source` type is described in detail in §1.9.
+The `source` type is described in detail in §1.9. The `skill` type is described in detail in §1.10.
 
 ### 1.7 Inline Syntax
 
@@ -219,6 +249,7 @@ Documents support the following inline constructs:
 | Construct | Syntax | Description |
 |-----------|--------|-------------|
 | Context link | `[Title](contextnest://path)` or `[Title](contextnest://path#section)` | Reference to another document or section (see §4) |
+| Wikilink | `[[Title]]`, `[[Title|alias]]`, `[[Title#anchor]]` or `[[nodes/id]]` | Reference to another document by title or path (Obsidian-compatible) |
 | Tag | `#tag` | Shared taxonomy label |
 | Mention | `@user` or `@team:name` | Attribution or team reference |
 | Task checkbox | `- [ ]` or `- [x]` | Embedded work item (GFM syntax) |
@@ -232,7 +263,15 @@ See [v2 snapshot](contextnest://engineering/api-design@7) for the pinned version
 See [Current Sprint Tickets](contextnest://sources/current-sprint-tickets) for live data.
 ```
 
-**Backlinks** — automatic tracking of what documents reference a given document — are maintained by the implementation by scanning all `contextnest://` hrefs across the nest. Backlinks apply equally to all node types including source nodes.
+**Wikilinks** use Obsidian's `[[...]]` syntax and resolve to the same `reference` edges as `contextnest://` links. A target resolves against document titles first (case-insensitively), then document paths; an alias after `|` and an anchor after `#` are display-only and do not affect resolution. A target that matches no published document produces no edge. Wikilinks inside fenced code blocks or inline code are ignored.
+
+```markdown
+See [[Architecture Overview]] for context.
+See [[API Design#Error Handling]] for the specific section.
+See [[nodes/api-design-guidelines|the guidelines]] for the same document by path.
+```
+
+**Backlinks** — automatic tracking of what documents reference a given document — are maintained by the implementation by scanning all `contextnest://` hrefs and `[[wikilinks]]` across the nest. Backlinks apply equally to all node types including source nodes.
 
 **Tags** in frontmatter use the `#` prefix: `tags: ["#api", "#security"]`. Obsidian users may omit the `#` in frontmatter — tools SHOULD normalize both formats.
 
@@ -493,6 +532,143 @@ metadata:
 ---
 ```
 
+### 1.10 Skill Nodes
+
+A skill node is a markdown document that defines a **reusable, governed procedure** for an AI agent. While source nodes tell agents *where to get data*, skill nodes tell agents *how to perform tasks*. Skills are first-class nodes — authored, versioned, checksummed, and queryable like any other node. They participate in selectors, packs, context links, and integrity verification.
+
+The key distinction: when an agent resolves a `type: document` node, it reads knowledge. When it resolves a `type: skill` node, it reads **a procedure to follow** — what to do, in what order, with what constraints, and what output to produce.
+
+#### 1.10.1 Skill Frontmatter
+
+Skill nodes carry a `skill` metadata block in frontmatter. This block contains the structured data needed for discovery and invocation. The step-by-step procedure, examples, edge cases, and output templates live in the markdown body.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `skill.trigger` | string | Yes | Natural language description of when this skill should be invoked |
+| `skill.inputs` | array | No | Input parameters the skill accepts. Each entry: `{ name, type, description?, required?, default? }` |
+| `skill.tools_required` | string[] | No | MCP tools or capabilities the agent needs to execute this skill |
+| `skill.output_format` | string | No | Expected output format: `markdown`, `json`, `text`, or `code` |
+| `skill.guard_rails` | string[] | No | Constraints or safety rules the agent MUST follow during execution |
+
+Input parameter types: `string`, `number`, `boolean`, `array`, `object`.
+
+#### 1.10.2 Skill Examples
+
+**Engineering skill — code review:**
+
+```yaml
+---
+title: "Summarize PR Changes"
+type: skill
+tags:
+  - "#engineering"
+  - "#code-review"
+status: published
+version: 1
+skill:
+  trigger: "when asked to review or summarize a pull request"
+  inputs:
+    - name: pr_url
+      type: string
+      description: "URL or number of the pull request"
+      required: true
+  tools_required:
+    - gh_pr_view
+    - gh_pr_diff
+  output_format: markdown
+  guard_rails:
+    - "Do not approve or merge — only summarize and flag concerns"
+    - "Always note if tests are missing for changed code paths"
+---
+
+# Summarize PR Changes
+
+## Steps
+
+1. Fetch the PR metadata using `gh_pr_view`
+2. Fetch the diff using `gh_pr_diff`
+3. Group changes by area
+4. Flag potential issues
+
+## Expected Output
+
+A structured summary with overview, changes by area, concerns, and verdict.
+```
+
+**Operational skill — incident triage:**
+
+```yaml
+---
+title: "Triage Bug Report"
+type: skill
+tags:
+  - "#engineering"
+  - "#bugs"
+status: published
+version: 1
+skill:
+  trigger: "when asked to triage or analyze a bug report"
+  inputs:
+    - name: bug_description
+      type: string
+      required: true
+  tools_required: []
+  output_format: markdown
+  guard_rails:
+    - "Always ask for reproduction steps if not provided"
+    - "Never dismiss a bug without evidence it cannot occur"
+---
+
+# Triage Bug Report
+
+## Steps
+
+1. Parse the bug report for symptoms and reproduction steps
+2. Assess severity (P0–P3)
+3. Suggest investigation path and potential root causes
+```
+
+#### 1.10.3 Referencing Skill Nodes
+
+Skill nodes are referenced using the same `contextnest://` URI syntax as any other node:
+
+```markdown
+For code review procedures, see
+[Summarize PR Changes](contextnest://nodes/summarize-pr).
+```
+
+Skills are queryable by type: `ctx query "type:skill"` returns all skills. Combined with tags: `ctx query "type:skill + #engineering"` returns engineering skills.
+
+#### 1.10.4 Skill Packs
+
+Skills can be grouped into packs for distribution:
+
+```yaml
+id: engineering-skills
+label: Engineering Skills
+description: Reusable AI agent skills for engineering workflows
+query: "type:skill + #engineering"
+agent_instructions: >
+  When a user request matches a skill trigger, follow the steps
+  defined in that skill document rather than improvising.
+```
+
+Cloud-hosted skill packs (`ctx query @org/engineering-skills`) enable distribution of governed, versioned agent procedures without sharing source files.
+
+#### 1.10.5 Skill vs Prompt Nodes
+
+Both `type: prompt` and `type: skill` contain instructions for agents, but they serve different purposes:
+
+| | Prompt | Skill |
+|---|---|---|
+| Purpose | Text template to fill in | Procedure to execute |
+| Inputs | Template variables | Typed parameters with validation |
+| Tools | None | May require MCP tools |
+| Guard rails | None | Explicit constraints |
+| Output | Filled template | Task result |
+
+Use `prompt` for text generation templates. Use `skill` for multi-step procedures that may involve tool calls, have safety constraints, and produce structured output.
+
 ---
 
 ## 2. Selector Grammar
@@ -505,6 +681,8 @@ Context Nest defines a composable query language for selecting documents. Select
 |--------|------|---------|
 | `#tag` | Tag | Nodes where `tags` array contains `#tag` |
 | `contextnest://path` | URI | Node at the given path (see §4) |
+| `nodes/<id>` | Bare node id | The node at `nodes/<id>` — shorthand for `contextnest://nodes/<id>` |
+| `sources/<id>` | Bare source id | The source node at `sources/<id>` — shorthand for `contextnest://sources/<id>` |
 | `contextnest://tag/{name}` | Tag URI | All nodes carrying the given tag |
 | `contextnest://folder/` | Folder URI | All nodes within the given folder |
 | `contextnest://search/{query}` | Search URI | Nodes matching a full-text search query |
@@ -541,6 +719,10 @@ ctx resolve "contextnest://tag/onboarding"
 
 # By document path
 ctx resolve "contextnest://engineering/api-design"
+
+# By bare node id — the same atom without the scheme
+ctx resolve "nodes/gtm/foo"
+ctx resolve "sources/jira"
 
 # By folder
 ctx resolve "contextnest://engineering/"
@@ -917,7 +1099,7 @@ Each edge in the `relationships` list carries a `type` field:
 
 | Edge Type | Meaning | Derived From |
 |-----------|---------|-------------|
-| `reference` | One document links to another via a `contextnest://` href in its body | Inline context links (§1.7) |
+| `reference` | One document links to another via a `contextnest://` href or a `[[wikilink]]` in its body | Inline context links and wikilinks (§1.7) |
 | `depends_on` | A source node requires another source to be hydrated first | `source.depends_on` frontmatter (§1.9.1) |
 
 The `reference` type is the default. The `depends_on` type is automatically generated when a source node declares dependencies. A single pair of nodes may have both edge types if the source body also contains an inline link to its dependency (which is the recommended pattern per §1.9.4).
@@ -980,8 +1162,14 @@ Each version entry in `history.yaml` records:
 - `note` — reason for change (optional)
 - `content_hash` — SHA-256 of the entry's content (see §8)
 - `chain_hash` — SHA-256 linking this entry to all previous entries (see §8)
+- `client` — caller metadata supplied with the write (see §9.4); omitted when the caller supplied none
 
 `published_at` is the authoritative record used to reconstruct checkpoint history (see §7.3).
+
+`client` is an annotation, NOT chained evidence: it MUST NOT be an input to
+`chain_hash` (§8.2). A history recorded before any caller sent one therefore
+keeps verifying unchanged, and a `client` block proves only what the caller
+asserted about itself — `edited_by` remains the authoritative authoring record.
 
 ```yaml
 # .versions/api-design/history.yaml
@@ -995,6 +1183,9 @@ versions:
     note: "Initial draft"
     content_hash: sha256:3a7bd3e2360a3d29aa625ddc5b74dac9f9b5b393f7d1e6b5a0c4f2e8d1a3c5b7
     chain_hash:   sha256:f4c2b3a1d9e8f7c6b5a4d3e2f1c0b9a8d7e6f5c4b3a2d1e0f9c8b7a6d5e4f3c2
+    client:
+      agent: claude-code
+      session_id: sess-9f2c41
   - version: 2
     diff: |
       --- v1
@@ -1292,6 +1483,95 @@ This extends the provenance chain from knowledge through to action: "The agent r
 
 Note: Audit logging format, storage, and analytics are implementation-defined. This section defines the fields that SHOULD be captured, not the storage format.
 
+### 9.4 Client Metadata
+
+§9.2 answers *what* was read and §6.2 answers *what* was written. Neither says
+*who was calling*. A vault serving several agents, or one agent across many
+sessions, cannot attribute either from the record alone: `edited_by` names a
+person or a service account, and a read leaves no author at all.
+
+Every read and every write operation SHOULD therefore accept an optional
+`client` object describing the CALL. Every part of it is optional — the object,
+and each field within it. An implementation MUST NOT require `agent`,
+`session_id`, or the object itself, and MUST NOT reject a call that omits them:
+attribution is evidence a caller offers, not a toll it pays. An unattributed
+call is a valid call.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `agent` | string | Name of the calling agent, e.g. `claude-code` |
+| `session_id` | string | Identifier of the calling session, opaque to the implementation |
+| *(other keys)* | string \| number \| boolean | Custom metadata, recorded verbatim |
+
+Where it is recorded:
+
+- A write that publishes SHOULD record it on the version entry it seals as
+  `client` (§6.2), so history answers "which agent wrote v7, in which session".
+- A read SHOULD stamp it on the access traces it emits (§9.2), so provenance
+  names the reader as well as the document.
+- An operation that records neither SHOULD still make it available to whatever
+  audit or authorization layer the implementation wraps around the call.
+
+Three constraints are normative:
+
+1. `client` is a **label, not an identity claim.** Implementations MUST NOT
+   authorize from it and MUST NOT treat it as authenticated. Any caller that
+   can set it can set it to anything; authorization belongs to the
+   implementation's identity layer, not to this field.
+2. It MUST NOT be an input to any hash (§8). It annotates a record; it does not
+   seal one.
+3. It MUST be bounded — key count and value size — because it is written to an
+   append-only audit trail by an untrusted caller. Values are scalars.
+   Implementations SHOULD reject an oversized or non-scalar payload rather than
+   truncating it silently.
+
+`client` is distinct from a node's `metadata` frontmatter (§1.5): `metadata`
+describes the document, `client` describes the call that touched it.
+
+#### 9.4.1 Reserved and custom keys
+
+`agent` and `session_id` are RESERVED. An implementation accepting custom keys
+alongside them MUST NOT silently accept a near-miss on a reserved key
+(`sessionId`, `session-id`, `Agent`) as a custom key: the write is then recorded
+but not in the slot readers look in, so it is silently unattributed while
+appearing to succeed. Reject it and name the intended key.
+
+Custom keys and reserved keys share one namespace and travel together in the
+same object. An implementation SHOULD bound the number of custom keys and the
+length of every key and every value, and SHOULD restrict values to scalars.
+
+#### 9.4.2 Binding conventions
+
+A caller will often not populate `client` — an agent has no reason to know the
+field exists — so a binding SHOULD supply what its transport already knows, and
+MUST merge those defaults per KEY, under anything the caller sent. A caller that
+names its agent but no session keeps its agent and still gains a session id.
+
+| Binding | `agent` | `session_id` |
+|---|---|---|
+| MCP | The `clientInfo.name` from the `initialize` handshake | An identifier for the connection. Over stdio one process is one session, so a value minted per process is an accurate statement |
+| CLI | An explicit flag, falling back to an environment variable so a wrapping agent sets it once per session rather than per invocation | Same |
+| REST / other | Whatever the transport authenticates or correlates by | The transport's own session or request-correlation id |
+
+A binding MUST NOT invent a value it cannot stand behind. Where the transport
+knows nothing — a REST call with no session concept — the field is better absent
+than filled with a placeholder, because a reader cannot tell a synthesized value
+from a real one.
+
+For the same reason, a record with no attribution MUST omit `client` rather than
+store an empty object: "not attributed" and "attributed to nobody" are different
+claims, and only the first is true.
+
+A binding that derives defaults SHOULD let an operator turn that off. What a
+binding derives is written to an append-only history, so consent has to be
+available before the first write — there is no later pass to remove it. Turning
+derivation off MUST NOT discard a `client` a caller sent explicitly; that is the
+caller's own record to make.
+
+Defaults do not change the trust level of anything in §9.4: `clientInfo.name` is
+a client's self-report, exactly like a caller-supplied `agent`, and neither is
+authenticated.
+
 ---
 
 ## 10. INDEX.md Format
@@ -1496,10 +1776,20 @@ In addition to the base validation rules, `type: source` nodes MUST satisfy:
 16. If `source.cache_ttl` is present, it MUST be a positive integer
 17. The `source` block MUST NOT be present on nodes where `type` is not `source`
 
-### 13.2 Cross-Reference Validation
+### 13.2 Skill Node Validation
 
-18. If a `type: source` node declares `depends_on` referencing source X, and the node's body contains an inline `contextnest://` link to X, implementations SHOULD NOT flag this as redundant — it is the recommended pattern (§1.9.4)
-19. If a `type: source` node's body contains inline `contextnest://` links to other source nodes that are NOT listed in `depends_on`, implementations SHOULD emit a warning suggesting the dependency be declared in frontmatter
+In addition to the base validation rules, `type: skill` nodes MUST satisfy:
+
+18. The `skill` block MUST be present in frontmatter
+19. `skill.trigger` MUST be present and MUST be a non-empty string
+20. If `skill.inputs` is present, each entry MUST have a `name` (string) and `type` (one of: `string`, `number`, `boolean`, `array`, `object`)
+21. If `skill.output_format` is present, it MUST be one of: `markdown`, `json`, `text`, `code`
+22. The `skill` block MUST NOT be present on nodes where `type` is not `skill`
+
+### 13.3 Cross-Reference Validation
+
+23. If a `type: source` node declares `depends_on` referencing source X, and the node's body contains an inline `contextnest://` link to X, implementations SHOULD NOT flag this as redundant — it is the recommended pattern (§1.9.4)
+24. If a `type: source` node's body contains inline `contextnest://` links to other source nodes that are NOT listed in `depends_on`, implementations SHOULD emit a warning suggesting the dependency be declared in frontmatter
 
 **Suggested MIME type**: `text/markdown; variant=context-nest`
 
