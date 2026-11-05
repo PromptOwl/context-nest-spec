@@ -810,19 +810,35 @@ A block is an object with an optional `id` (letters, digits, `_`, `-`; starting 
 | `md` | `ref`, `version?` | The body of the node `ref` names |
 | `list` | `select`, `fields?` (any of `id`, `title`, `version`, `status`, `tags`), `limit?` | The nodes the selector (§2) `select` matches |
 | `summary` | `select`, `style?` (`brief`\|`detailed`), `max_nodes?` | A generated summary of the nodes `select` matches |
-| `html` | `ref`, `data_from?` | The artifact node `ref` names, rendered in isolation, fed the output of the blocks `data_from` names |
+| `html` | `ref`, `data_from?`, `write_to?` | The artifact node `ref` names, rendered in isolation, fed the output of the blocks `data_from` names; `write_to` lists the `data` blocks it may write rows back to |
 | `table`, `kpi`, `chart` | `from`, `title?` | A presentation of the output of block `from` |
 | `callout` | `text`, `tone?` (`info`\|`warning`) | Static text |
 | `metric` | `ref` | The governed metric node `ref` names |
 | `data` | `binding`, `as?` (`table`\|`json`) | Data fetched through the binding node `binding` names |
 
-`ref` and `binding` are **vault references** — a node path (`nodes/finance/arr`) or a `contextnest://` URI (§4) without a checkpoint pin (`@N`) or anchor (`#section`); an `md` block pins a node's version with its own `version` field. A view never names a URL, credential or code to run: live data enters a view only through a node its `data` or `metric` block references, and that node is governed on its own. `from` and `data_from` name the `id` of an **earlier** block, which keeps the blocks acyclic.
+`ref` and `binding` are **vault references** — a node path (`nodes/finance/arr`) or a `contextnest://` URI (§4) without a checkpoint pin (`@N`) or anchor (`#section`); an `md` block pins a node's version with its own `version` field. A view never names a URL, credential or code to run: live data enters a view only through a node its `data` or `metric` block references, and that node is governed on its own. `from` and `data_from` name the `id` of an **earlier** block, which keeps the blocks acyclic. `write_to` names earlier `data` blocks only, and declares intent: whether a reader may actually write back is decided by the implementation on every write, never by the view.
 
 #### 1.12.3 Resolution
 
 Reading a view resolves each block. `md`, `list` and `callout` need nothing but the vault, and implementations MUST resolve them under the same visibility rules as retrieval: an `md` block whose node is not currently published — whether or not the block pins a version — and a `list` member that is not published resolve to nothing unless the reader asked for drafts, and forgotten nodes (§6.3) never resolve to content. A pinned version is thus served only while its node is still visible — rejecting or retracting a node stops every view serving any of its versions — and only if it was itself published when it was cut. A failure to read history is an error, not an unavailable block. Status visibility is not access control: an implementation resolves a view over only the nodes the reader may see, and decides whether the reader is in the view's `audience`. A view referenced from an `md` block is served as its body and is not expanded. The remaining kinds need a model, a renderer, an isolated execution context or a binding resolver; this specification defines their fields, not how they are resolved. Implementations SHOULD record, for each read they serve, enough to replay it — each `md` block's `ref@version` and content hash, each `list` block's members and a hash over them, and the hash of the layout itself.
 
 ---
+
+### 1.13 Archived Nodes
+
+An archived node is out of default lists and retrieval and fully recoverable. Archiving sets `status: rejected` and adds an `archived` block; the file stays at its id and cuts no version, so its history and hash chain are untouched.
+
+```yaml
+status: rejected
+archived:
+  at: 2026-11-05T10:00:00.000Z
+  by: steward@example.com
+  previous_status: published
+  reason: Superseded by nodes/new-plan   # optional
+```
+
+- An archived node MUST NOT be edited, published or served as a skill, including from an earlier approved version. It returns only through unarchive, which restores `previous_status` and removes the block.
+- A node with a pending review MUST NOT be archived or moved until that review is resolved.
 
 ## 2. Selector Grammar
 
@@ -2086,7 +2102,7 @@ In addition to the base validation rules, `type: view` nodes MUST satisfy (rules
 32. `view.blocks` MUST be a non-empty array, and each block MUST declare exactly one kind from §1.12.2
 33. Every `ref` and `binding` MUST be a vault reference — a node path or a `contextnest://` URI, with no other scheme, no leading `/` or `//`, no `\`, no `@` pin or `#` anchor, and no empty, `.` or `..` segments — and no part of the `view` block may carry keys beyond those §1.12 defines
 34. Every `select` MUST parse as a selector (§2)
-35. Block `id`s MUST be unique within the view, and every `from` / `data_from` entry MUST name the `id` of an earlier block
+35. Block `id`s MUST be unique within the view, and every `from` / `data_from` entry MUST name the `id` of an earlier block, and every `write_to` entry MUST name the `id` of an earlier `data` block
 36. When `view.render` is `pinned`, every `md` block MUST carry a `version`
 
 Whether a reference resolves is not a validation rule: a view may name a node that does not exist yet, and resolution (§1.12.3) reports it.
@@ -2115,15 +2131,16 @@ Tools MAY extend the spec with:
 
 ## 15. Open Source Components
 
-The following components are intended to be released as open source:
+The following components are published as open source:
 
 | Component | License | Description |
 |-----------|---------|-------------|
 | Specification (this document) | Apache-2.0 | Open protocol specification |
-| Context Engine (`@promptowl/context-engine`) | AGPL-3.0 | Reference implementation of selectors, versioning, storage, and source node resolution |
-| MCP Server (`@contextnest/mcp-server`) | AGPL-3.0 | Model Context Protocol server for vault access, including source dependency resolution and hydration relay |
-| CLI (`contextnest-cli`) | AGPL-3.0 | Command-line tools for vault operations |
-| Editor Extensions (TipTap) | Apache-2.0 | Decoration-based extensions for HashTag, Mention, TaskCheckbox, ContextLink |
+| Starter vaults ([`PromptOwl/context-nest-starters`](https://github.com/PromptOwl/context-nest-starters)) | Apache-2.0 | Starter recipes for new vaults |
+| Context Engine (`@promptowl/contextnest-engine`) | AGPL-3.0 | Reference implementation of selectors, versioning, storage, and source node resolution |
+| MCP Server (`@promptowl/contextnest-mcp-server`) | AGPL-3.0 | Model Context Protocol server for vault access, including source dependency resolution and hydration relay |
+| CLI (`@promptowl/contextnest-cli`) | AGPL-3.0 | Command-line tools for vault operations |
+| Agent plugins (`plugins/` in [`PromptOwl/ContextNest`](https://github.com/PromptOwl/ContextNest)) | AGPL-3.0 | Claude Code and Gemini plugins and their shared core |
 
 The following components remain proprietary:
 
